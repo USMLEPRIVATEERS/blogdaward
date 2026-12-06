@@ -14,6 +14,66 @@ function _handle401() {
     }
 }
 
+// Sliding session: renew the ward token (and the Supabase session) on page load
+// and every ~45 min, so a user who keeps using the platform is never logged out.
+// Returns true (renewed), 'expired' (server refused the token) or false
+// (network/server error: keep the current session).
+const _WARD_SESSION_KEY = 'sb-ward-auth-token';
+let _refreshing = null;
+function _refreshSession() {
+    if (_refreshing) return _refreshing;
+    const wt = localStorage.getItem('_ward_tk');
+    if (!wt) return Promise.resolve(false);
+    _refreshing = (async () => {
+        try {
+            localStorage.setItem('_ward_tk_lock', String(Date.now()));
+            const body = { action: 'refresh' };
+            try {
+                const s = JSON.parse(localStorage.getItem(_WARD_SESSION_KEY) || 'null');
+                if (s && s.refresh_token) body.refresh_token = s.refresh_token;
+            } catch(e) {}
+            const r = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-ward-token': wt },
+                body: JSON.stringify(body)
+            });
+            if (r.status === 401) return 'expired';
+            if (!r.ok) return false;
+            const j = await r.json();
+            if (!j || !j.data || !j.data.wardToken) return false;
+            localStorage.setItem('_ward_tk', j.data.wardToken);
+            if (j.data.session) localStorage.setItem(_WARD_SESSION_KEY, JSON.stringify(j.data.session));
+            localStorage.setItem('_ward_tk_at', String(Date.now()));
+            return true;
+        } catch(e) {
+            return false;
+        } finally {
+            localStorage.removeItem('_ward_tk_lock');
+            setTimeout(() => { _refreshing = null; }, 0);
+        }
+    })();
+    return _refreshing;
+}
+
+// Renew if the last renewal (in any tab) is older than minAge.
+function _keepSessionAlive(minAge) {
+    if (!localStorage.getItem('_ward_tk')) return;
+    const now = Date.now();
+    const last = parseInt(localStorage.getItem('_ward_tk_at') || '0', 10) || 0;
+    const lock = parseInt(localStorage.getItem('_ward_tk_lock') || '0', 10) || 0;
+    if (now - last < minAge || now - lock < 30000) return;
+    _refreshSession().then(res => { if (res === 'expired') _handle401(); });
+}
+
+(function _startSessionKeepAlive() {
+    _keepSessionAlive(5 * 60 * 1000);                                   // page load
+    setInterval(() => _keepSessionAlive(45 * 60 * 1000), 5 * 60 * 1000); // ~45 min
+    document.addEventListener('visibilitychange', () => {              // back from sleep / other tab
+        if (document.visibilityState === 'visible') _keepSessionAlive(45 * 60 * 1000);
+    });
+})();
+window.WardRefreshSession = _refreshSession;
+
 // Query builder that mimics supabase-js chaining API
 // Routes all requests through /api/ serverless functions
 class _QB {
@@ -73,7 +133,7 @@ class _QB {
     single() { this._si = true; return this; }
     maybeSingle() { this._ms = true; return this; }
     then(resolve, reject) { return this._exec().then(resolve, reject); }
-    async _exec() {
+    async _exec(retried) {
         try {
             const body = {
                 table: this._t,
@@ -92,7 +152,11 @@ class _QB {
             const r = await fetch('/api/data/query', {
                 method: 'POST', headers: _buildHeaders(), body: JSON.stringify(body)
             });
-            if (r.status === 401) { _handle401(); return { data: null, error: { message: 'Session expired' } }; }
+            if (r.status === 401) {
+                // One renewal attempt before logging out
+                if (!retried && await _refreshSession() === true) return this._exec(true);
+                _handle401(); return { data: null, error: { message: 'Session expired' } };
+            }
             return await r.json();
         } catch(e) {
             return { data: null, error: { message: e.message } };
@@ -127,13 +191,17 @@ function _buildHeaders() {
 // Proxy client that replaces direct Supabase client
 const supabaseClient = {
     from: function(table) { return new _QB(table); },
-    rpc: async function(fn, params) {
+    rpc: async function(fn, params, _retried) {
         try {
             const r = await fetch('/api/data/rpc', {
                 method: 'POST', headers: _buildHeaders(),
                 body: JSON.stringify({function_name: fn, params: params || {}})
             });
-            if (r.status === 401) { _handle401(); return { data: null, error: { message: 'Session expired' } }; }
+            if (r.status === 401) {
+                // One renewal attempt before logging out
+                if (!_retried && await _refreshSession() === true) return supabaseClient.rpc(fn, params, true);
+                _handle401(); return { data: null, error: { message: 'Session expired' } };
+            }
             return await r.json();
         } catch(e) {
             return { data: null, error: { message: e.message } };

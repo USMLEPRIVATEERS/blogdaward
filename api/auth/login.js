@@ -1,5 +1,6 @@
 const { getSupabase } = require('../_lib/supabase');
-const { createSessionToken, verifyAuth } = require('../_lib/auth');
+const { createSessionToken, verifySessionToken, loadActiveUser, verifyAuth } = require('../_lib/auth');
+const { createClient } = require('@supabase/supabase-js');
 const { enforceLoginRateLimit } = require('../_lib/ratelimit');
 const bcrypt = require('bcryptjs');
 
@@ -116,6 +117,49 @@ module.exports = async function handler(req, res) {
 
       return res.status(200).json({
         data: { user: data.user, session: data.session },
+        error: null
+      });
+    }
+
+    // === REFRESH (sliding session) ===
+    // Requires a ward token that is still valid (HMAC + age) in x-ward-token.
+    // The user is re-read from the database: inactive or deleted accounts are
+    // refused, and the new token carries the CURRENT role from the database.
+    // Optionally renews the Supabase session from the refresh_token in the
+    // body; the renewed session is only returned if it belongs to that user.
+    if (action === 'refresh') {
+      const current = verifySessionToken(req.headers['x-ward-token']);
+      if (!current) {
+        return res.status(401).json({ data: null, error: { message: 'Session expired' } });
+      }
+      const user = await loadActiveUser(current.uid);
+      if (!user) {
+        return res.status(401).json({ data: null, error: { message: 'Session expired' } });
+      }
+
+      const wardToken = createSessionToken(user.id, user.role);
+
+      let session = null;
+      const refreshToken = req.body.refresh_token;
+      if (user.auth_id && typeof refreshToken === 'string' && refreshToken.length > 0 && refreshToken.length < 2048) {
+        try {
+          // Isolated client: never touch the shared server client's auth state.
+          const authClient = createClient(
+            process.env.SUPABASE_URL,
+            process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY,
+            { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
+          );
+          const { data, error } = await authClient.auth.refreshSession({ refresh_token: refreshToken });
+          if (!error && data && data.session && data.session.user && data.session.user.id === user.auth_id) {
+            session = data.session;
+          }
+        } catch (e) {
+          session = null;
+        }
+      }
+
+      return res.status(200).json({
+        data: { wardToken: wardToken, session: session, role: user.role },
         error: null
       });
     }
