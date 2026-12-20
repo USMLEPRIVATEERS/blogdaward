@@ -397,7 +397,10 @@ CARDIOVASCULAR	Aortic diseases	38	12/22/2025	12/24/2025	FALSE
                     <div id="gen-novo-bloco">
                     <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.85rem;">
                         <button type="button" class="btn btn-primary btn-sm" onclick="carregarCronogramaPadrao()">
-                            📋 Usar o cronograma padrão da Ward
+                            📋 Ordem da faculdade (padrão)
+                        </button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="carregarCronogramaPadrao('formado')">
+                            🩺 Ordem do médico formado
                         </button>
                         <span id="gen-padrao-info" style="color: #94a3b8; font-size: 0.8rem;"></span>
                     </div>
@@ -1490,27 +1493,31 @@ CARDIOVASCULAR	Aortic diseases	38			B&B: Atherosclerosis	FALSE
         }
 
         // Parse input data for generator
-        // Preenche o campo com o cronograma padrao da Ward (js/cronograma-padrao.js).
+        // Preenche o campo com o cronograma da Ward (js/cronograma-padrao.js): a ordem
+        // da faculdade (padrao) ou, com 'formado', a ordem do medico formado.
         // Serve tanto para montar um cronograma do zero quanto para recomecar um
         // que saiu do prumo — por isso pede confirmacao se ja houver algo escrito.
-        function carregarCronogramaPadrao() {
+        function carregarCronogramaPadrao(ordem) {
             if (typeof WardCronograma === 'undefined') {
                 WardApp.showToast('Cronograma padrão não carregou. Recarregue a página.', 'error');
                 return;
             }
+            const formado = ordem === 'formado';
+            const blocos = formado ? WardCronograma.FORMADO : WardCronograma.PADRAO;
+            const nome = formado ? 'ordem do médico formado' : 'ordem da faculdade (padrão)';
             const campo = document.getElementById('gen-data-input');
             if (campo.value.trim() && !confirm(
-                'Isso substitui o que está no campo pelo cronograma padrão da Ward '
-                + '(' + WardCronograma.PADRAO.length + ' blocos). Continuar?')) {
+                'Isso substitui o que está no campo pelo cronograma da Ward, ' + nome
+                + ' (' + blocos.length + ' blocos). Continuar?')) {
                 return;
             }
-            campo.value = WardCronograma.comoTabela();
+            campo.value = WardCronograma.comoTabela(blocos);
             const info = document.getElementById('gen-padrao-info');
             if (info) {
-                info.textContent = WardCronograma.PADRAO.length + ' blocos · '
-                    + WardCronograma.totalDeQuestoes().toLocaleString('pt-BR') + ' questões';
+                info.textContent = nome + ' · ' + blocos.length + ' blocos · '
+                    + WardCronograma.totalDeQuestoes(blocos).toLocaleString('pt-BR') + ' questões';
             }
-            WardApp.showToast('Cronograma padrão carregado — agora é só gerar');
+            WardApp.showToast('Cronograma carregado: ' + nome + '. Agora é só gerar');
         }
 
         // A primeira linha so e cabecalho quando NAO parece dado. O teste antigo

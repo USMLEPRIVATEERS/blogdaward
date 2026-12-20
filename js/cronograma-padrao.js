@@ -200,21 +200,74 @@
         { system: 'Miscellaneous (Multisystem)', subject: 'Immunology', questions: 1, aulas: 'B&B: (varies by topic)' }
     ];
 
+    // Ordem do medico FORMADO (reuniao de 19/12/2026). Os blocos e as aulas sao
+    // os mesmos do PADRAO; muda so a sequencia. Quem ainda esta na faculdade,
+    // inclusive bolsista, segue o PADRAO.
+    var ORDEM_FORMADO = [
+        'Gastrointestinal & Nutrition',
+        'Endocrine, Diabetes & Metabolism',
+        'Male Reproductive System',
+        'Female Reproductive System & Breast',
+        'Pregnancy, Childbirth & Puerperium',
+        'Rheumatology/Orthopedics & Sports',
+        'Dermatology',
+        'Nervous System',
+        'Ear, Nose & Throat (ENT)',
+        'Ophthalmology',
+        'Psychiatric/Behavioral & Substance Use Disorder',
+        'Social Sciences (Ethics/Legal/Professional)',
+        'Allergy & Immunology',
+        'Hematology & Oncology',
+        'Microbiology (General Principles)',
+        'Infectious Diseases',
+        'Renal, Urinary Systems & Electrolytes',
+        'Cardiovascular System',
+        'Pulmonary & Critical Care',
+        'Poisoning & Environmental Exposure',
+        'Pathology (General Principles)',
+        'Pharmacology (General Principles)',
+        'Biochemistry (General Principles)',
+        'Genetics (General Principles)',
+        'Biostatistics & Epidemiology',
+        'Miscellaneous (Multisystem)'
+    ];
+
+    // Nestes sistemas o formado comeca por Physiology; o resto fica como esta.
+    var FISIOLOGIA_PRIMEIRO = [
+        'Endocrine, Diabetes & Metabolism',
+        'Renal, Urinary Systems & Electrolytes',
+        'Cardiovascular System',
+        'Pulmonary & Critical Care'
+    ];
+
+    var FORMADO = [];
+    ORDEM_FORMADO.forEach(function (sistema) {
+        var blocos = PADRAO.filter(function (i) { return i.system === sistema; });
+        if (FISIOLOGIA_PRIMEIRO.indexOf(sistema) !== -1) {
+            var ehFisio = function (i) { return i.subject === 'Physiology'; };
+            blocos = blocos.filter(ehFisio)
+                .concat(blocos.filter(function (i) { return !ehFisio(i); }));
+        }
+        FORMADO = FORMADO.concat(blocos);
+    });
+
     // O gerador de cronograma le uma tabela separada por TAB, nesta ordem:
     // System, Subject/Category, Questions, Data de Inicio, Data de Fim,
     // Aulas Recomendadas, concluido. Datas em branco: quem preenche e o gerador.
-    function comoTabela() {
-        return PADRAO.map(function (i) {
+    // Sem argumento, usa o PADRAO.
+    function comoTabela(blocos) {
+        return (blocos || PADRAO).map(function (i) {
             return [i.system, i.subject, i.questions, '', '', i.aulas, 'FALSE'].join('\t');
         }).join('\n');
     }
 
-    function totalDeQuestoes() {
-        return PADRAO.reduce(function (n, i) { return n + i.questions; }, 0);
+    function totalDeQuestoes(blocos) {
+        return (blocos || PADRAO).reduce(function (n, i) { return n + i.questions; }, 0);
     }
 
     window.WardCronograma = {
         PADRAO: PADRAO,
+        FORMADO: FORMADO,
         comoTabela: comoTabela,
         totalDeQuestoes: totalDeQuestoes
     };
