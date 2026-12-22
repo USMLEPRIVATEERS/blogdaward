@@ -167,7 +167,10 @@
                 <div class="form-group">
                     <label class="form-label" for="new-role">Função *</label>
                     <select id="new-role" class="form-input">
-                        <option value="aluno:mentoria">🎓 Aluno — Mentoria</option>
+                        <option value="aluno:mentoria:base">🎓 Aluno — Base</option>
+                        <option value="aluno:mentoria:andre">🎓 Aluno — Base + Dr. André</option>
+                        <option value="aluno:mentoria:fernando">🎓 Aluno — Base + Dr. Fernando</option>
+                        <option value="aluno:mentoria:completa">🎓 Aluno — Completa</option>
                         <option value="aluno:bolsista">🎓 Aluno — Bolsista</option>
                         <option value="aluno:intensivo">🎓 Aluno — Intensivo</option>
                         <option value="assessoria">📋 Assessoria</option>
@@ -178,6 +181,7 @@
                         <option value="mentor_fernando">🔬 Dr. Fernando Vasconcellos</option>
                         <option value="parceiro_donato">🧭 Dr. André Donato (parceiro)</option>
                     </select>
+                    <span class="form-hint">O plano do aluno pode ser trocado depois, em Editar.</span>
                 </div>
             </div>
             <div class="modal-footer">
@@ -212,7 +216,10 @@
                 <div class="form-group">
                     <label class="form-label" for="edit-role">Função *</label>
                     <select id="edit-role" class="form-input">
-                        <option value="aluno:mentoria">🎓 Aluno — Mentoria</option>
+                        <option value="aluno:mentoria:base">🎓 Aluno — Base</option>
+                        <option value="aluno:mentoria:andre">🎓 Aluno — Base + Dr. André</option>
+                        <option value="aluno:mentoria:fernando">🎓 Aluno — Base + Dr. Fernando</option>
+                        <option value="aluno:mentoria:completa">🎓 Aluno — Completa</option>
                         <option value="aluno:bolsista">🎓 Aluno — Bolsista</option>
                         <option value="aluno:intensivo">🎓 Aluno — Intensivo</option>
                         <option value="assessoria">📋 Assessoria</option>
@@ -286,12 +293,45 @@
         // 'mentoria' aparece com o nivel dele, tirado do que JA esta liberado para ele:
         // Dr. Andre (users.donato_liberado) e Dr. Fernando (users.fernando_interested).
         // So muda o que esta escrito nesta tela: nada no banco, nada no acesso do aluno.
+        // 22/12/2026 (Marcos: "seria bom eu mesmo poder editar"): o nivel tambem e ESCOLHIDO
+        // aqui, ao cadastrar e ao editar o aluno. A coluna `plano` continua 'mentoria' (o
+        // acesso nao muda); a escolha liga ou desliga os mesmos campos que o painel do
+        // Marcos ja marca: Dr. Andre (donato_liberado + a data) e Dr. Fernando
+        // (fernando_interested + research_enabled, as chamadas de pesquisa).
+        const NIVEIS = {
+            base:     { andre: false, fernando: false, rotulo: 'Base' },
+            andre:    { andre: true,  fernando: false, rotulo: 'Base + Dr. André' },
+            fernando: { andre: false, fernando: true,  rotulo: 'Base + Dr. Fernando' },
+            completa: { andre: true,  fernando: true,  rotulo: 'Completa' }
+        };
+
+        function chaveDoNivel(member) {
+            const andre = !!(member && member.donato_liberado), fernando = !!(member && member.fernando_interested);
+            return andre && fernando ? 'completa' : andre ? 'andre' : fernando ? 'fernando' : 'base';
+        }
+
         function nivelDaMentoria(member) {
-            const andre = !!member.donato_liberado, fernando = !!member.fernando_interested;
-            return andre && fernando ? 'Completa'
-                : andre ? 'Base + Dr. André'
-                : fernando ? 'Base + Dr. Fernando'
-                : 'Base';
+            return NIVEIS[chaveDoNivel(member)].rotulo;
+        }
+
+        // O que gravar para o aluno ficar no nivel escolhido. `atual` = como ele esta hoje
+        // (null ao cadastrar). So mexe na parte que MUDA: quem ja tinha o Dr. Andre mantem a
+        // data da liberacao, e a pesquisa so e ligada ou desligada junto com o Dr. Fernando.
+        // Devolve {} quando nao ha nada a gravar.
+        function camposDoNivel(nivel, atual) {
+            const n = NIVEIS[nivel];
+            if (!n) return null;
+            const campos = {};
+            const andreHoje = !!(atual && atual.donato_liberado), fernandoHoje = !!(atual && atual.fernando_interested);
+            if (n.andre !== andreHoje) {
+                campos.donato_liberado = n.andre;
+                campos.donato_liberado_em = n.andre ? new Date().toISOString() : null;
+            }
+            if (n.fernando !== fernandoHoje) {
+                campos.fernando_interested = n.fernando;
+                campos.research_enabled = n.fernando;
+            }
+            return campos;
         }
 
         // "🎓 Aluno · Bolsista", "🎓 Aluno · Completa", "🎓 Aluno · Base"...
@@ -581,13 +621,19 @@
 
         // "aluno:bolsista" -> { role: 'aluno', plano: 'bolsista' }. O papel
         // continua sendo 'aluno' nos tres planos; so o campo `plano` muda.
+        // 22/12/2026: o plano 'mentoria' traz o nivel: "aluno:mentoria:completa" ->
+        // { role: 'aluno', plano: 'mentoria', nivel: 'completa' }.
         function separaFuncao(valor) {
             const partes = String(valor || '').split(':');
-            return { role: partes[0], plano: partes[1] || null };
+            const plano = partes[1] || null;
+            return { role: partes[0], plano, nivel: plano === 'mentoria' && NIVEIS[partes[2]] ? partes[2] : null };
         }
 
-        function juntaFuncao(role, plano) {
-            return role === 'aluno' ? 'aluno:' + (plano || 'mentoria') : role;
+        // O valor do seletor para este membro: o aluno do plano 'mentoria' leva o nivel dele.
+        function juntaFuncao(role, plano, member) {
+            if (role !== 'aluno') return role;
+            const p = plano || 'mentoria';
+            return p === 'mentoria' ? 'aluno:mentoria:' + chaveDoNivel(member) : 'aluno:' + p;
         }
 
         const ROTULO_PLANO = { mentoria: 'Mentoria', bolsista: 'Bolsista', intensivo: 'Intensivo' };
@@ -598,7 +644,8 @@
             const cpf = cpfFormatted.replace(/\D/g, '');
             const email = document.getElementById('new-email').value.trim();
             const password = document.getElementById('new-password').value;
-            const { role, plano } = separaFuncao(document.getElementById('new-role').value);
+            const { role, plano, nivel } = separaFuncao(document.getElementById('new-role').value);
+            let nivelNaoGravou = '';
 
             if (!name || !cpf || !password) {
                 WardApp.showToast('Preencha nome, CPF e senha', 'warning');
@@ -642,6 +689,21 @@
                     WardApp.showToast('Erro ao criar membro: ' + (result.error || 'Erro desconhecido'), 'error');
                     return;
                 }
+
+                // 22/12/2026: o nivel escolhido (Base + Dr. Andre, + Dr. Fernando ou Completa) e
+                // gravado logo depois de criar. Base nao grava nada: e como o aluno nasce.
+                const camposNivel = (role === 'aluno' && nivel) ? camposDoNivel(nivel, null) : null;
+                if (camposNivel && Object.keys(camposNivel).length) {
+                    try {
+                        const { error: eNivel } = result.user_id
+                            ? await WardApp.db.from('users').update(camposNivel).eq('id', result.user_id)
+                            : { error: { message: 'o cadastro não devolveu o número do aluno' } };
+                        if (eNivel) nivelNaoGravou = eNivel.message || 'erro ao gravar';
+                    } catch (eNivel) {
+                        nivelNaoGravou = eNivel.message || 'erro ao gravar';
+                    }
+                    if (nivelNaoGravou) console.error('nivel', nivelNaoGravou);
+                }
             } catch (fetchErr) {
                 WardApp.showToast('Erro de conexao ao criar membro: ' + fetchErr.message, 'error');
                 return;
@@ -653,7 +715,11 @@
             document.getElementById('new-email').value = '';
             document.getElementById('new-password').value = '';
 
-            WardApp.showToast('Membro adicionado com sucesso!');
+            if (nivelNaoGravou) {
+                WardApp.showToast('Membro adicionado como Base: o nível do plano não gravou (' + nivelNaoGravou + '). Acerte em Editar.', 'warning');
+            } else {
+                WardApp.showToast('Membro adicionado com sucesso!');
+            }
             await loadMembers();
         }
 
@@ -666,7 +732,7 @@
             document.getElementById('edit-name').value = _dn(member.full_name) || '';
             document.getElementById('edit-cpf').value = formatCPF(_dn(member.cpf));
             document.getElementById('edit-email').value = member.email || '';
-            document.getElementById('edit-role').value = juntaFuncao(member.role || 'aluno', member.plano);
+            document.getElementById('edit-role').value = juntaFuncao(member.role || 'aluno', member.plano, member);
             document.getElementById('edit-status').value = member.status || 'active';
             document.getElementById('edit-password').value = '';
 
@@ -679,7 +745,7 @@
             const cpfFormatted = document.getElementById('edit-cpf').value;
             const cpf = cpfFormatted.replace(/\D/g, '');
             const email = document.getElementById('edit-email').value.trim();
-            const { role, plano } = separaFuncao(document.getElementById('edit-role').value);
+            const { role, plano, nivel } = separaFuncao(document.getElementById('edit-role').value);
             const status = document.getElementById('edit-status').value;
             const password = document.getElementById('edit-password').value;
 
@@ -724,6 +790,26 @@
                 if (ePlano) console.error('plano', ePlano);
             }
 
+            // 22/12/2026 (Marcos: "seria bom eu mesmo poder editar"): o nivel do plano 'mentoria'
+            // escolhido aqui. So grava quando o nivel MUDOU em relacao ao que o aluno tem hoje:
+            // editar nome, CPF ou status nao mexe em nada do Dr. Andre nem do Dr. Fernando.
+            // Trocar para Bolsista ou Intensivo tambem nao mexe (nivel so existe na mentoria).
+            let nivelNaoGravou = '';
+            if (planoParaGravar === 'mentoria' && nivel) {
+                const atual = allMembers.find(m => String(m.id) === String(memberId)) || null;
+                const eraMentoria = !!atual && atual.role === 'aluno' && (atual.plano || 'mentoria') === 'mentoria';
+                if (!eraMentoria || chaveDoNivel(atual) !== nivel) {
+                    const camposNivel = camposDoNivel(nivel, atual);
+                    if (camposNivel && Object.keys(camposNivel).length) {
+                        const { error: eNivel } = await WardApp.db.from('users').update(camposNivel).eq('id', memberId);
+                        if (eNivel) {
+                            console.error('nivel', eNivel);
+                            nivelNaoGravou = eNivel.message || 'erro ao gravar';
+                        }
+                    }
+                }
+            }
+
             // Update password separately with bcrypt if provided
             if (password && password.length >= 6) {
                 const { data: pwResult, error: pwError } = await WardApp.db.rpc('update_password_secure', {
@@ -737,7 +823,11 @@
             }
 
             closeModal('edit-member-modal');
-            WardApp.showToast('Membro atualizado!');
+            if (nivelNaoGravou) {
+                WardApp.showToast('Membro atualizado, mas o nível do plano não gravou (' + nivelNaoGravou + '). Tente de novo.', 'warning');
+            } else {
+                WardApp.showToast('Membro atualizado!');
+            }
             await loadMembers();
         }
 
