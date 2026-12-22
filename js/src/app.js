@@ -533,8 +533,9 @@ async function exigirDataDeNascimento(user) {
 
 // Questionario de entrada e para aluno. Mentor e parceiro externo (Dr. Andre)
 // entram direto no proprio painel, mesmo com first_login_completed falso.
+// 22/12/2026: nem o 'assistente' (o acesso do Claude, criado pelo Marcos).
 function naoPreencheQuestionario(role) {
-    return !!role && (role.indexOf('mentor_') === 0 || role === 'parceiro_donato');
+    return !!role && (role.indexOf('mentor_') === 0 || role === 'parceiro_donato' || role === 'assistente');
 }
 
 // Login function - supports both old system and Supabase Auth
@@ -644,6 +645,7 @@ async function login(cpf, password) {
         } else {
             
             switch (data.role) {
+                case 'assistente': // o acesso do Claude abre o painel do Marcos
                 case 'mentor_marcos':
                     window.location.href = '/mentor-dashboard-marcos';
                     break;
@@ -1965,6 +1967,7 @@ function updateNavbarForRole() {
 
     // Update Dashboard link based on role
     switch (user.role) {
+        case 'assistente':
         case 'mentor_marcos':
             dashboardLink.href = '/mentor-dashboard-marcos';
             break;
@@ -2042,6 +2045,7 @@ function goToDashboard() {
     }
 
     switch (user.role) {
+        case 'assistente':
         case 'mentor_marcos':
             window.location.href = '/mentor-dashboard-marcos';
             break;

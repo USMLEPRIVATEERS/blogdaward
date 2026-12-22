@@ -57,6 +57,36 @@ const PARCEIRO_TABLES = {
 const PARCEIRO_WRITE_TABLES = ['call_reports', 'landmarks'];
 
 // =============================================
+// SECURITY: Assistente (o acesso do Claude, que o Marcos cria em Membros)
+//
+// Serve para abrir as telas do painel e conferir o que foi publicado: le e
+// edita como um mentor. Mas NAO administra acessos. Na tabela `users` ele:
+//   - nao cria, nao apaga e nao faz upsert;
+//   - so altera UMA pessoa por pedido (filtro id = N), e so aluno, assessoria
+//     ou externo: nunca mentor, parceiro nem outro assistente;
+//   - nunca muda quem a pessoa e nem como ela entra: as colunas abaixo sao
+//     tiradas do pedido aqui no servidor, qualquer que seja a tela.
+// Tambem nao recebe CPF nem dado de redefinicao de senha em nenhuma resposta.
+// Nao e um papel 'mentor_%' de proposito: mentor aparece nas listas de mentores
+// que o aluno ve, e criar aluno ou trocar senha continua so com o mentor_marcos
+// (api/admin/create-member.js, api/auth/admin.js, api/data/rpc.js).
+// =============================================
+const ASSISTENTE_ROLES = ['assistente'];
+const ASSISTENTE_EDITA_ROLES = ['aluno', 'assessoria', 'externo'];
+const ASSISTENTE_USERS_LOCKED_COLUMNS = [
+  'id', 'role', 'cpf', 'password_hash', 'auth_id',
+  'reset_token', 'reset_token_expires'
+];
+const ASSISTENTE_BLOCKED_COLUMNS = [
+  'password_hash', 'cpf', 'reset_token', 'reset_token_expires'
+];
+// A agenda de cada mentor (quando ele atende) e do proprio mentor: o assistente
+// ve, mas nao abre nem fecha horario de ninguem, e nunca vira "mentor com horario".
+const ASSISTENTE_READONLY_TABLES = [
+  'mentor_settings', 'mentor_availability_regular', 'mentor_availability_specific'
+];
+
+// =============================================
 // SECURITY: Columns that are NEVER returned in responses
 // =============================================
 const BLOCKED_COLUMNS = ['password_hash'];
@@ -240,9 +270,38 @@ module.exports = async function handler(req, res) {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const isAdmin = auth.role && auth.role.startsWith('mentor_');
+    const isAssistente = ASSISTENTE_ROLES.includes(auth.role);
+    const isAdmin = (auth.role && auth.role.startsWith('mentor_')) || isAssistente;
     const isParceiro = PARCEIRO_ROLES.includes(auth.role);
     const userId = auth.uid;
+
+    // =============================================
+    // SECURITY: Assistente — le e edita como mentor, mas nao administra acessos
+    // (regras no topo do arquivo). Aqui: o que ele NAO pode fazer em `users`.
+    // =============================================
+    if (isAssistente && action !== 'select' && ASSISTENTE_READONLY_TABLES.includes(table)) {
+      return res.status(403).json({ error: 'Read-only for this role' });
+    }
+    if (isAssistente && table === 'users' && action !== 'select') {
+      if (action !== 'update') {
+        return res.status(403).json({ error: 'Not allowed for this role' });
+      }
+      const lista = Array.isArray(filters) ? filters : [];
+      const alvos = lista.filter(f => f && f.col === 'id' && f.type === 'eq');
+      if (alvos.length !== 1 || lista.some(f => f && SCOPE_WIDENING_OPS.includes(f.type))) {
+        return res.status(403).json({ error: 'This role updates one user at a time' });
+      }
+      const dbAlvo = getSupabase();
+      const { data: alvo, error: alvoErr } = await dbAlvo
+        .from('users').select('id, role').eq('id', alvos[0].val).maybeSingle();
+      if (alvoErr) {
+        console.error('Assistente target check error:', alvoErr);
+        return res.status(500).json({ error: 'Failed to verify target user' });
+      }
+      if (!alvo || !ASSISTENTE_EDITA_ROLES.includes(alvo.role)) {
+        return res.status(403).json({ error: 'This role cannot change this user' });
+      }
+    }
 
     // =============================================
     // SECURITY: Parceiro externo — recorte por aluno liberado
@@ -337,6 +396,22 @@ module.exports = async function handler(req, res) {
     let sanitizedData = data;
     if (data && (action === 'insert' || action === 'update' || action === 'upsert')) {
       sanitizedData = sanitizeData(data);
+    }
+
+    // SECURITY: Assistente em `users` — as colunas de identidade e de acesso
+    // saem do pedido. O que sobrar e gravado; se nao sobrar nada, nada e gravado.
+    if (isAssistente && table === 'users' && action === 'update') {
+      if (!sanitizedData || typeof sanitizedData !== 'object' || Array.isArray(sanitizedData)) {
+        return res.status(403).json({ error: 'Invalid update for this role' });
+      }
+      const permitido = {};
+      for (const [col, val] of Object.entries(sanitizedData)) {
+        if (!ASSISTENTE_USERS_LOCKED_COLUMNS.includes(col)) permitido[col] = val;
+      }
+      if (!Object.keys(permitido).length) {
+        return res.status(200).json({ data: null, error: null });
+      }
+      sanitizedData = permitido;
     }
 
     // =============================================
@@ -576,9 +651,12 @@ module.exports = async function handler(req, res) {
     // every depth (covers the users table AND any embedded users(...) join on
     // other tables), closing the embedded-join leak.
     // =============================================
-    const extraStrip = isAdmin ? null
-      : (isParceiro ? PARCEIRO_BLOCKED_COLUMNS : NON_ADMIN_BLOCKED_COLUMNS)
-          .filter(c => !BLOCKED_COLUMNS.includes(c));
+    // O assistente le como mentor, menos CPF e dado de redefinicao de senha.
+    const extraStrip = isAssistente
+      ? ASSISTENTE_BLOCKED_COLUMNS.filter(c => !BLOCKED_COLUMNS.includes(c))
+      : (isAdmin ? null
+        : (isParceiro ? PARCEIRO_BLOCKED_COLUMNS : NON_ADMIN_BLOCKED_COLUMNS)
+            .filter(c => !BLOCKED_COLUMNS.includes(c)));
     const safeData = stripSensitiveColumns(result.data, extraStrip);
 
     return res.status(200).json({

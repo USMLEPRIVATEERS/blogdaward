@@ -88,6 +88,7 @@
                             <option value="mentor_guilherme">🃏 Guilherme</option>
                             <option value="mentor_fernando">🔬 Dr. Fernando Vasconcellos</option>
                             <option value="parceiro_donato">🧭 Dr. André Donato (parceiro)</option>
+                            <option value="assistente">🤖 Assistente (Claude)</option>
                         </select>
                     </div>
                     <div class="form-group" style="flex: 1;">
@@ -180,6 +181,7 @@
                         <option value="mentor_guilherme">🃏 Guilherme</option>
                         <option value="mentor_fernando">🔬 Dr. Fernando Vasconcellos</option>
                         <option value="parceiro_donato">🧭 Dr. André Donato (parceiro)</option>
+                        <option value="assistente">🤖 Assistente (Claude)</option>
                     </select>
                     <span class="form-hint">O plano do aluno pode ser trocado depois, em Editar.</span>
                 </div>
@@ -229,6 +231,7 @@
                         <option value="mentor_guilherme">🃏 Guilherme</option>
                         <option value="mentor_fernando">🔬 Dr. Fernando Vasconcellos</option>
                         <option value="parceiro_donato">🧭 Dr. André Donato (parceiro)</option>
+                        <option value="assistente">🤖 Assistente (Claude)</option>
                     </select>
                 </div>
                 <div class="form-group">
@@ -277,6 +280,8 @@
     <script>
         let userData = null;
         let allMembers = [];
+        // 22/12/2026: quem abriu a pagina e o 'assistente' (o acesso do Claude)?
+        let ehAssistente = false;
 
         const roleLabels = {
             aluno: '🎓 Aluno',
@@ -286,7 +291,8 @@
             mentor_marcos: '🛠️ Marcos (Admin)',
             mentor_guilherme: '🃏 Guilherme',
             mentor_fernando: '🔬 Dr. Fernando Vasconcellos',
-            parceiro_donato: '🧭 Dr. André Donato (parceiro)'
+            parceiro_donato: '🧭 Dr. André Donato (parceiro)',
+            assistente: '🤖 Assistente (Claude)'
         };
 
         // 21/12/2026 (Marcos: "seria bem util ter essa diferenciaçao"): o aluno do plano
@@ -344,7 +350,7 @@
         }
 
         // Ordem de prioridade para agrupamento
-        const roleOrder = ['mentor_marcos', 'mentor_iria', 'mentor_guilherme', 'mentor_fernando', 'parceiro_donato', 'aluno', 'assessoria', 'externo'];
+        const roleOrder = ['mentor_marcos', 'mentor_iria', 'mentor_guilherme', 'mentor_fernando', 'parceiro_donato', 'assistente', 'aluno', 'assessoria', 'externo'];
 
         // Estado de ordenacao
         let currentSort = { column: 'created_at', direction: 'desc' };
@@ -354,8 +360,12 @@
             userData = await WardApp.checkAuth();
             if (!userData) return;
 
-            // Only Marcos can access this page
-            if (userData.role !== 'mentor_marcos') {
+            // Only Marcos can access this page. 22/12/2026: e o 'assistente' (o acesso do
+            // Claude, que o Marcos cria aqui), para conferir o que foi publicado. O que o
+            // assistente pode gravar quem decide e o servidor (api/data/query.js): ele nao
+            // cria nem apaga membro, nao troca senha nem papel e nao recebe CPF.
+            ehAssistente = userData.role === 'assistente';
+            if (userData.role !== 'mentor_marcos' && !ehAssistente) {
                 WardApp.showToast('Acesso negado', 'error');
                 window.location.href = '/dashboard';
                 return;
@@ -369,6 +379,19 @@
                 return;
             }
 
+            if (ehAssistente) {
+                // A conta do assistente nao tem login do Supabase Auth: o servidor devolve o
+                // numero dela (tirado do token assinado) e o banco confirma o papel.
+                const { data: dbAssist, error: eAssist } = String(authUser.id) === String(userData.id)
+                    ? await WardApp.db.from('users').select('id, role').eq('id', userData.id).single()
+                    : { data: null, error: { message: 'sessao nao confere' } };
+                if (eAssist || !dbAssist || dbAssist.role !== 'assistente') {
+                    WardApp.showToast('Acesso negado: voce nao tem permissao para esta pagina', 'error');
+                    window.location.href = '/dashboard';
+                    return;
+                }
+                prepararTelaDoAssistente();
+            } else {
             // Verificar se o auth_id corresponde ao usuario logado
             if (!userData.auth_id || userData.auth_id !== authUser.id) {
                 WardApp.showToast('Acesso negado: autenticacao invalida', 'error');
@@ -387,6 +410,7 @@
                 WardApp.showToast('Acesso negado: voce nao tem permissao para esta pagina', 'error');
                 window.location.href = '/dashboard';
                 return;
+            }
             }
 
             // Add CPF mask to inputs
@@ -409,6 +433,18 @@
                     e.target.value = value;
                 }
             });
+        }
+
+        // 22/12/2026: a tela do assistente. O servidor ja barra criar e apagar membro,
+        // trocar senha, papel e CPF, e nao manda o CPF de ninguem; aqui so se tira da
+        // tela o que nao vai funcionar, para o aviso de erro nao aparecer a toa.
+        function prepararTelaDoAssistente() {
+            const some = el => { if (el) el.style.display = 'none'; };
+            some(document.querySelector('button[onclick="openModal(\'add-member-modal\')"]'));
+            some(document.querySelector('button[onclick="deleteMemberPermanently()"]'));
+            const grupo = id => { const el = document.getElementById(id); return el ? el.closest('.form-group') : null; };
+            some(grupo('edit-cpf'));
+            some(grupo('edit-password'));
         }
 
         function formatCPF(cpf) {
@@ -749,17 +785,24 @@
             const status = document.getElementById('edit-status').value;
             const password = document.getElementById('edit-password').value;
 
-            if (!name || !cpf) {
+            // O assistente nao recebe o CPF de ninguem e nao muda CPF nem papel (o servidor
+            // tira essas colunas do pedido dele): para ele o CPF nao e conferido nem enviado.
+            if (!name || (!cpf && !ehAssistente)) {
                 WardApp.showToast('Nome e CPF são obrigatórios', 'warning');
                 return;
             }
 
-            if (cpf.length !== 11) {
+            if (!ehAssistente && cpf.length !== 11) {
                 WardApp.showToast('CPF deve ter 11 dígitos', 'warning');
                 return;
             }
 
-            const updateData = {
+            const updateData = ehAssistente ? {
+                full_name: name,
+                email: email || null,
+                status,
+                updated_at: new Date().toISOString()
+            } : {
                 full_name: name,
                 cpf,
                 email: email || null,
@@ -855,6 +898,12 @@
         }
 
         async function deleteMemberPermanently() {
+            // O assistente nao apaga membro (o servidor recusa apagar em `users`). Para aqui,
+            // antes de apagar qualquer dado ligado a pessoa.
+            if (ehAssistente) {
+                WardApp.showToast('Este acesso não exclui membros', 'warning');
+                return;
+            }
             const memberId = document.getElementById('edit-member-id').value;
             const member = allMembers.find(m => m.id == memberId);
 
